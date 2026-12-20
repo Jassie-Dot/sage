@@ -1,1 +1,35 @@
-# sage
+# Sage 🌱
+
+Sage is a personal AI chatbot web app built to automate everyday tasks and work around the clock — Gmail, reminders and daily planning, GitHub and coding help, research, and general personal tasks.
+
+## What v1 includes
+
+- **Chat** — talk to Sage like a personal assistant
+- **Research mode** — answers backed by live web sources
+- **Delegate** — hand Sage background tasks that run while you do other things, with reports saved in Tasks
+- **Plan** — reminders and a Plan-my-day builder
+- **History** — past conversations, kept in one place
+- **You** — Sage's name, tone, standing instructions, and memory notes
+
+Sage pauses for approval before sending messages, spending money, deleting anything, or pushing code. It does not fake inbox, repo, or calendar data — connection and permission states are shown plainly.
+
+## Design
+
+A professional, clean interface: neutral surfaces, a muted sage-green accent, system typography, and plain panels and inputs that follow the user's light/dark system setting. The home screen leads with a greeting, a status summary, and the composer.
+
+## Status
+
+- v1 delivered and running as a Muse Space
+- First live background Delegate run: pending
+- Source export to this repo: pending
+
+## Roadmap
+
+- [ ] Run and verify the first live Delegate task
+- [ ] Export Sage's source code to this repository
+- [ ] Refine the clean UI based on real-device feedback
+- [ ] Expand automations (daily briefings, follow-ups, coding workflows)
+
+## Notes
+
+This is a public repository. No secrets, passwords, tokens, or private data belong here — ever.
