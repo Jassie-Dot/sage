@@ -5,6 +5,7 @@ Sage is a personal AI chatbot web app built to automate everyday tasks and work 
 ## What v1 includes
 
 - **Chat** — talk to Sage like a personal assistant
+- **Think mode** — Sage reasons through a problem in steps first (the real question, constraints and unknowns, options and trade-offs, and where it might be wrong), then answers from that thinking; the reasoning is saved on the reply as a collapsible "Thought for Xs" panel
 - **Research mode** — answers backed by live web sources
 - **Delegate** — hand Sage background tasks that run while you do other things, with reports saved in Tasks
 - **Plan** — reminders and a Plan-my-day builder
@@ -30,6 +31,7 @@ Sage runs as a Muse Space. The `@hatch/space-sdk` package is provided by the Mus
 
 - v1 delivered and running as a Muse Space
 - Professional clean UI delivered
+- Think mode delivered
 - Source code exported to this repo
 - First live background Delegate run: pending
 

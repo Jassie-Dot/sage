@@ -11,12 +11,20 @@ const sourceSchema = z.object({
   source: z.string().nullable(),
 });
 
+const thinkingSchema = z.object({
+  summary: z.string(),
+  steps: z.array(z.object({ title: z.string(), detail: z.string() })),
+  checks: z.array(z.string()),
+  seconds: z.number().nullable(),
+});
+
 const messageSchema = z.object({
   id: z.number(),
   role: z.enum(["user", "assistant"]),
   content: z.string(),
   sources: z.array(sourceSchema),
   followups: z.array(z.string()),
+  thinking: thinkingSchema.nullable(),
   created_at: z.string(),
 });
 
@@ -48,12 +56,16 @@ async function loadSettings(db: Db) {
   return inserted;
 }
 
-function parseMeta(raw: string | null): { sources: z.infer<typeof sourceSchema>[]; followups: string[] } {
-  if (!raw) return { sources: [], followups: [] };
+function parseMeta(raw: string | null): {
+  sources: z.infer<typeof sourceSchema>[];
+  followups: string[];
+  thinking: z.infer<typeof thinkingSchema> | null;
+} {
+  if (!raw) return { sources: [], followups: [], thinking: null };
   try {
     const parsed: unknown = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
-      const obj = parsed as { sources?: unknown; followups?: unknown };
+      const obj = parsed as { sources?: unknown; followups?: unknown; thinking?: unknown };
       const sources = Array.isArray(obj.sources)
         ? obj.sources.flatMap((s) => {
             const r = sourceSchema.safeParse(s);
@@ -63,12 +75,13 @@ function parseMeta(raw: string | null): { sources: z.infer<typeof sourceSchema>[
       const followups = Array.isArray(obj.followups)
         ? obj.followups.filter((f): f is string => typeof f === "string")
         : [];
-      return { sources, followups };
+      const thinkingParsed = thinkingSchema.safeParse(obj.thinking);
+      return { sources, followups, thinking: thinkingParsed.success ? thinkingParsed.data : null };
     }
   } catch {
     // Stored meta is best-effort; a bad row should not break the thread.
   }
-  return { sources: [], followups: [] };
+  return { sources: [], followups: [], thinking: null };
 }
 
 function serializeMessage(row: typeof schema.messages.$inferSelect) {
@@ -79,6 +92,7 @@ function serializeMessage(row: typeof schema.messages.$inferSelect) {
     content: row.content,
     sources: meta.sources,
     followups: meta.followups,
+    thinking: meta.thinking,
     created_at: row.createdAt.toISOString(),
   };
 }
@@ -255,11 +269,12 @@ export const Actions = {
 
   sendMessage: defineAction({
     description:
-      "Sends a chat message to the personal assistant (optionally grounded in a live web search) and saves the reply in the conversation.",
+      "Sends a chat message to the personal assistant (optionally grounded in a live web search, or with Think mode's deeper reasoning pass before answering) and saves the reply in the conversation.",
     request: z.object({
       conversationId: z.number().int().positive().nullable().default(null),
       text: z.string().trim().min(1, "Write a message first.").max(4000),
       research: z.boolean().default(false),
+      think: z.boolean().default(false),
     }),
     response: z.object({
       conversationId: z.number(),
@@ -342,8 +357,54 @@ export const Actions = {
           ? `\n\nThings the user asked you to remember:\n${memoryRows.map((m) => `- ${m.text}`).join("\n")}`
           : "";
 
+      // Think mode: a dedicated reasoning pass before answering. Sage breaks
+      // the problem down, weighs options, and checks its own assumptions;
+      // the final reply is then written from that thinking, and the thinking
+      // itself is saved on the message so the user can open it.
+      let thinking: z.infer<typeof thinkingSchema> | null = null;
+      let thinkingNote = "";
+      if (args.think) {
+        const thinkStarted = Date.now();
+        const reasoning = await ctx.inference.complete(
+          `${historyText ? `Conversation so far:\n${historyText}\n\n` : ""}User: ${args.text}${researchNote}`,
+          {
+            schema: z.object({
+              summary: z.string().min(1).max(160),
+              steps: z
+                .array(
+                  z.object({
+                    title: z.string().min(1).max(80),
+                    detail: z.string().min(1).max(600),
+                  }),
+                )
+                .min(2)
+                .max(6),
+              checks: z.array(z.string().min(1).max(200)).max(4),
+            }),
+            system: [
+              `You are ${settings.assistantName}, the user's personal AI assistant, in Think mode. Before answering, think the problem through properly. This thinking will be shown to the user, so write it plainly and honestly — no filler, no pretending to know things you don't.`,
+              settings.instructions ? `User's standing instructions: ${settings.instructions}` : "",
+              `Work through it in steps: what the user is really asking and what a good outcome looks like; the key facts, constraints, and unknowns; the realistic options or approaches with their trade-offs; where you might be wrong, what could change the answer, and what to verify; then the approach you recommend and why. Adapt the steps to the question — a maths or logic problem needs working shown, a decision needs criteria and trade-offs, a plan needs sequencing and risks. Skip steps that don't apply rather than padding.`,
+              `In "checks", list the assumptions you are making, anything you are unsure about, and anything the user should verify — be specific. If there is nothing material, return an empty list.`,
+              `Do not write the final answer yet; this is the thinking that the answer will be built from. Never invent facts about the user's Gmail, GitHub, calendar, or life — flag those as unknowns instead.`,
+              memoryText,
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            timeout_secs: 120,
+          },
+        );
+        thinking = {
+          ...reasoning,
+          seconds: Math.max(1, Math.round((Date.now() - thinkStarted) / 1000)),
+        };
+        thinkingNote = `\n\nYour thinking on this (work from it; don't just repeat it back):\nSummary: ${reasoning.summary}\n${reasoning.steps
+          .map((s, i) => `${i + 1}. ${s.title} — ${s.detail}`)
+          .join("\n")}${reasoning.checks.length ? `\nAssumptions/uncertainties to be honest about: ${reasoning.checks.join("; ")}` : ""}`;
+      }
+
       const completion = await ctx.inference.complete(
-        `${historyText ? `Conversation so far:\n${historyText}\n\n` : ""}User: ${args.text}${researchNote}`,
+        `${historyText ? `Conversation so far:\n${historyText}\n\n` : ""}User: ${args.text}${researchNote}${thinkingNote}`,
         {
           schema: z.object({
             reply: z.string().min(1),
@@ -355,6 +416,9 @@ export const Actions = {
             settings.instructions ? `User's standing instructions: ${settings.instructions}` : "",
             `You help with anything personal: planning, writing, coding, research, decisions, learning, and automating tasks. Be genuinely useful and specific, not generic. Use short paragraphs, bullets, or numbered steps when they help; plain text only, no markdown tables.`,
             `You cannot directly read the user's Gmail, GitHub, or calendar inside chat, and you must never invent emails, repos, or events. When a request needs their accounts or long background work, say so and suggest delegating it as a 24/7 task in the Tasks tab, where their agent works with connected accounts.`,
+            thinking
+              ? `Think mode is on and your thinking is included in the prompt. Write the final answer from it: lead with the conclusion or recommendation, then the reasoning that matters, the trade-offs, and the next step. Be honest about the assumptions and uncertainties you flagged. The user can already open your thought process, so don't narrate it step by step — give them the answer it led to.`
+              : "",
             `Also suggest a short conversation title (max 6 words) and up to 3 brief follow-up prompts the user might tap next.`,
             memoryText,
           ]
@@ -370,7 +434,7 @@ export const Actions = {
           conversationId,
           role: "assistant",
           content: completion.reply,
-          sourcesJson: JSON.stringify({ sources, followups: completion.followups }),
+          sourcesJson: JSON.stringify({ sources, followups: completion.followups, thinking }),
         })
         .returning();
       if (!saved) throw new Error("Could not save the assistant reply.");

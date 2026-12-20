@@ -13,7 +13,7 @@ type Reminder = Home["reminders"][number];
 type Message = ApiResponse<typeof api, "getConversation">["messages"][number];
 type Category = Task["category"];
 type View = "chat" | "tasks" | "plan" | "you";
-type Mode = "chat" | "research" | "delegate";
+type Mode = "chat" | "think" | "research" | "delegate";
 
 const CATEGORY_LABEL: Record<Category, string> = {
   gmail: "Gmail",
@@ -65,6 +65,8 @@ const ICONS = {
   moon: "M20 14A8.5 8.5 0 1 1 10 4a7 7 0 0 0 10 10z",
   globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3 12h18 M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z",
   bolt: "M13 2L4 14h6l-1 8 9-12h-6z",
+  bulb: "M9 18h6 M10 21h4 M12 3a6 6 0 0 1 3.6 10.8c-.7.5-1.1 1.1-1.1 2.2h-5c0-1.1-.4-1.7-1.1-2.2A6 6 0 0 1 12 3z",
+  chevron: "M6 9l6 6 6-6",
 };
 
 function formatWhen(iso: string | null): string {
@@ -106,6 +108,7 @@ export function App() {
   const [category, setCategory] = useState<Category>("personal");
   const [draft, setDraft] = useState("");
   const [pendingText, setPendingText] = useState<string | null>(null);
+  const [pendingThink, setPendingThink] = useState(false);
   const [notice, setNotice] = useState("");
   const [responding, setResponding] = useState(false);
 
@@ -153,17 +156,20 @@ export function App() {
         conversationId,
         text,
         research: mode === "research",
+        think: mode === "think",
       }),
     onSuccess: (result) => {
       setResponding(true);
       setTimeout(() => setResponding(false), 2800);
       setConversationId(result.conversationId);
       setPendingText(null);
+      setPendingThink(false);
       setDraft("");
       invalidate();
     },
     onError: (error) => {
       setPendingText(null);
+      setPendingThink(false);
       setNotice(error instanceof Error ? error.message : "Sage could not reply. Try again.");
     },
   });
@@ -228,6 +234,7 @@ export function App() {
       });
     } else {
       setPendingText(text);
+      setPendingThink(mode === "think");
       send.mutate(text);
     }
   }
@@ -340,6 +347,7 @@ export function App() {
             messages={thread.data?.messages ?? []}
             threadLoading={thread.isPending && conversationId != null}
             pendingText={pendingText}
+            pendingThink={pendingThink}
             busy={busy}
             mode={mode}
             setMode={setMode}
@@ -362,8 +370,11 @@ export function App() {
               void api.deleteConversation({ id }).then(invalidate);
             }}
             onFollowup={(text) => {
-              setMode("chat");
+              // Keep Think/Research on for the follow-up; only Delegate
+              // needs switching back to a reply mode.
+              if (mode === "delegate") setMode("chat");
               setPendingText(text);
+              setPendingThink(mode === "think");
               send.mutate(text);
             }}
             onQuickDelegate={quickDelegate}
@@ -434,9 +445,11 @@ function Composer(props: {
         placeholder={
           mode === "delegate"
             ? "Hand it over — e.g. “Check my Gmail for anything urgent and summarize it”"
-            : mode === "research"
-              ? "Ask anything current — Sage checks the web first"
-              : `Ask ${props.assistantName} anything…`
+            : mode === "think"
+              ? "Ask something hard — a decision, a plan, a problem to work through"
+              : mode === "research"
+                ? "Ask anything current — Sage checks the web first"
+                : `Ask ${props.assistantName} anything…`
         }
         className="w-full resize-none bg-transparent px-2 py-1 text-base outline-none placeholder:text-[var(--dim)]"
       />
@@ -444,6 +457,7 @@ function Composer(props: {
         {(
           [
             ["chat", "Chat", ICONS.chat],
+            ["think", "Think", ICONS.bulb],
             ["research", "Research", ICONS.globe],
             ["delegate", "Delegate 24/7", ICONS.bolt],
           ] as [Mode, string, string][]
@@ -482,10 +496,25 @@ function Composer(props: {
           disabled={props.busy}
           className="ml-auto flex items-center gap-2 btn-primary rounded-full px-5 py-2.5 font-semibold disabled:opacity-50"
         >
-          <Icon d={mode === "delegate" ? ICONS.bolt : ICONS.send} size={16} />
-          {props.busy ? "Working…" : mode === "delegate" ? "Delegate" : "Send"}
+          <Icon d={mode === "delegate" ? ICONS.bolt : mode === "think" ? ICONS.bulb : ICONS.send} size={16} />
+          {props.busy
+            ? mode === "think"
+              ? "Thinking…"
+              : "Working…"
+            : mode === "delegate"
+              ? "Delegate"
+              : mode === "think"
+                ? "Think"
+                : "Send"}
         </button>
       </div>
+      {mode === "think" && (
+        <p className="px-2 pt-2 text-xs text-[var(--dim)]">
+          Think mode: {props.assistantName} breaks the problem down, weighs the options, and
+          checks its own assumptions before answering. It takes a little longer — and you can
+          open the thought process on the reply.
+        </p>
+      )}
       {mode === "delegate" && (
         <p className="px-2 pt-2 text-xs text-[var(--dim)]">
           Delegated tasks run in the background with your connected accounts, even if you close
@@ -504,6 +533,7 @@ function ChatView(props: {
   messages: Message[];
   threadLoading: boolean;
   pendingText: string | null;
+  pendingThink: boolean;
   busy: boolean;
   mode: Mode;
   setMode: (m: Mode) => void;
@@ -544,8 +574,9 @@ function ChatView(props: {
           {greeting()} What should {props.assistantName} handle?
         </h1>
         <p className="mt-3 max-w-xl leading-relaxed text-[var(--dim)]">
-          Ask a question, research something current, or delegate work to run in the
-          background with your connected accounts.
+          Ask a question, let {props.assistantName} think a hard one through, research
+          something current, or delegate work to run in the background with your connected
+          accounts.
         </p>
 
         <div className="mt-5 flex flex-wrap items-center gap-2 text-[13px] text-[var(--dim)]" role="status">
@@ -618,6 +649,19 @@ function ChatView(props: {
         </div>
 
         <div className="mt-8 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              props.setMode("think");
+              props.setDraft(
+                "Think through a decision I'm weighing: what are my options, the trade-offs, and what would you recommend?",
+              );
+            }}
+            className="chip flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-[var(--accent)] hover:border-[var(--accent)]"
+          >
+            <Icon d={ICONS.bulb} size={15} />
+            Think through a decision
+          </button>
           {[
             "Help me plan a productive week",
             "Explain something I'm curious about",
@@ -724,21 +768,12 @@ function ChatView(props: {
                 content: props.pendingText,
                 sources: [],
                 followups: [],
+                thinking: null,
                 created_at: new Date().toISOString(),
               }}
               assistantName={props.assistantName}
             />
-            <div className="flex items-center gap-2.5 text-[var(--dim)]" role="status" aria-label={`${props.assistantName} is thinking`}>
-              <span className="avatar-mark h-7 w-7 shrink-0 text-xs" aria-hidden="true">
-                {props.assistantName.charAt(0).toUpperCase()}
-              </span>
-              <span className="text-sm">{props.assistantName} is thinking</span>
-              <span className="flex gap-1" aria-hidden="true">
-                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-              </span>
-            </div>
+            <PendingIndicator assistantName={props.assistantName} deep={props.pendingThink} />
           </>
         )}
         {!props.pendingText && lastAssistant && lastAssistant.followups.length > 0 && (
@@ -803,6 +838,40 @@ function QuickAction(props: {
   );
 }
 
+function PendingIndicator({ assistantName, deep }: { assistantName: string; deep: boolean }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!deep) return;
+    const started = Date.now();
+    const timer = setInterval(
+      () => setElapsed(Math.floor((Date.now() - started) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [deep]);
+  return (
+    <div
+      className="flex items-center gap-2.5 text-[var(--dim)]"
+      role="status"
+      aria-label={`${assistantName} is ${deep ? "thinking deeply" : "thinking"}`}
+    >
+      <span className="avatar-mark h-7 w-7 shrink-0 text-xs" aria-hidden="true">
+        {assistantName.charAt(0).toUpperCase()}
+      </span>
+      <span className="text-sm">
+        {deep
+          ? `${assistantName} is thinking it through${elapsed >= 3 ? ` · ${elapsed}s` : ""}`
+          : `${assistantName} is thinking`}
+      </span>
+      <span className="flex gap-1" aria-hidden="true">
+        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+        <span className="typing-dot h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+      </span>
+    </div>
+  );
+}
+
 function MessageBubble({ message, assistantName }: { message: Message; assistantName: string }) {
   if (message.role === "user") {
     return (
@@ -821,6 +890,48 @@ function MessageBubble({ message, assistantName }: { message: Message; assistant
         </span>
         <span className="font-medium text-[var(--text)]">{assistantName}</span> · {formatWhen(message.created_at)}
       </p>
+      {message.thinking && (
+        <details className="group mb-2 rounded-2xl rounded-bl-md border border-[var(--border)] bg-[var(--surface-2)] px-4 py-2.5">
+          <summary className="flex cursor-pointer list-none items-center gap-2 py-1 text-sm font-medium text-[var(--accent)] [&::-webkit-details-marker]:hidden">
+            <Icon d={ICONS.bulb} size={15} />
+            <span className="min-w-0">
+              Thought{message.thinking.seconds ? ` for ${message.thinking.seconds}s` : ""} —{" "}
+              {message.thinking.summary}
+            </span>
+            <span className="ml-auto shrink-0 transition-transform group-open:rotate-180">
+              <Icon d={ICONS.chevron} size={15} />
+            </span>
+          </summary>
+          <ol className="mt-2 space-y-3 border-t border-[var(--border)] pt-3">
+            {message.thinking.steps.map((step, i) => (
+              <li key={`${step.title}-${i}`} className="flex gap-3">
+                <span
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)]"
+                  aria-hidden="true"
+                >
+                  {i + 1}
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">{step.title}</p>
+                  <p className="mt-0.5 whitespace-pre-wrap text-sm leading-relaxed text-[var(--dim)]">
+                    {step.detail}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+          {message.thinking.checks.length > 0 && (
+            <div className="mt-3 border-t border-[var(--border)] pt-3">
+              <p className="text-sm font-semibold">Assumptions &amp; things to verify</p>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-relaxed text-[var(--dim)]">
+                {message.thinking.checks.map((check, i) => (
+                  <li key={`${check}-${i}`}>{check}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </details>
+      )}
       <div className="panel whitespace-pre-wrap rounded-2xl rounded-bl-md px-4 py-3 leading-relaxed">
         {message.content}
       </div>
@@ -1555,6 +1666,12 @@ function YouView(props: { data: Home; invalidate: () => void; setNotice: (s: str
           <li>
             <strong className="text-[var(--text)]">Chat</strong> answers right here, with optional
             live web research.
+          </li>
+          <li>
+            <strong className="text-[var(--text)]">Think</strong> slows Sage down on purpose: it
+            breaks the problem into steps, weighs the options, and checks its own assumptions
+            before answering. The thought process is saved on the reply — tap it to see how Sage
+            got there.
           </li>
           <li>
             <strong className="text-[var(--text)]">Delegate</strong> hands work to your background
