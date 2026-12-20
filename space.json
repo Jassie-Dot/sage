@@ -1,0 +1,8 @@
+{
+  "description": "A personal AI chatbot web app that helps the user automate tasks and get assistance around the clock.",
+  "entry": "client/dist/index.html",
+  "name": "Sage",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "personal-ai-chatbot"
+}

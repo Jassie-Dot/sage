@@ -17,16 +17,26 @@ Sage pauses for approval before sending messages, spending money, deleting anyth
 
 A professional, clean interface: neutral surfaces, a muted sage-green accent, system typography, and plain panels and inputs that follow the user's light/dark system setting. The home screen leads with a greeting, a status summary, and the composer.
 
+## Source layout
+
+- `client/src/` — React interface (Chat, Tasks, Plan, You)
+- `server/src/` — Sage's actions and database schema
+- `drizzle/` — database migrations
+- `space.json` — Muse Space metadata
+
+Sage runs as a Muse Space. The `@hatch/space-sdk` package is provided by the Muse runtime, so this repository is a source snapshot rather than a standalone installable app for now. App data, build output, audit screenshots, and machine-local files are intentionally not included.
+
 ## Status
 
 - v1 delivered and running as a Muse Space
+- Professional clean UI delivered
+- Source code exported to this repo
 - First live background Delegate run: pending
-- Source export to this repo: pending
 
 ## Roadmap
 
 - [ ] Run and verify the first live Delegate task
-- [ ] Export Sage's source code to this repository
+- [x] Export Sage's source code to this repository
 - [ ] Refine the clean UI based on real-device feedback
 - [ ] Expand automations (daily briefings, follow-ups, coding workflows)
 
